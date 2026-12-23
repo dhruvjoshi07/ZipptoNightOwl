@@ -1,11 +1,15 @@
 # Zippto Night Owl — submission map
 
-This index maps the challenge rubric to the code, report, SQL, and live dashboard.
+This index maps the challenge rubric to the code, illustrated DOCX report, SQL, and live dashboard.
+
+- **Full report:** [`reports/Zippto_Night_Owl_Analysis_Report.docx`](reports/Zippto_Night_Owl_Analysis_Report.docx)
+- **Rebuild source:** [`reports/build_docx_report.py`](reports/build_docx_report.py)
 
 ## M1: Data quality audit
 
 - **Implementation:** [`src/analysis.py`](src/analysis.py) → `load_study`
-- **Counts and decisions:** [M1 report section](reports/analysis_report.md) and generated
+- **Counts and decisions:** M1 in the [DOCX report](reports/Zippto_Night_Owl_Analysis_Report.docx),
+  [Markdown report](reports/analysis_report.md), and generated
   `data/processed/data_quality.json`
 - **Coverage:** duplicate IDs and conflicts, city aliases, UTC/IST handling before the
   midnight/launch boundary, test orders, negative refund rows linked by `-R`, missing fields,
@@ -17,14 +21,16 @@ This index maps the challenge rubric to the code, report, SQL, and live dashboar
 - **Calculation:** [`src/analysis.py`](src/analysis.py) → `margin_by_city_band` and
   `margin_reconciliation`
 - **Queries:** [`sql/answers.sql`](sql/answers.sql) → Q6, Q7, and the margin reconciliation query
-- **Presentation:** [M2 report section](reports/analysis_report.md), the dashboard's contribution
+- **Presentation:** M2 in the [DOCX report](reports/Zippto_Night_Owl_Analysis_Report.docx),
+  [Markdown report](reports/analysis_report.md), the dashboard's contribution
   chart, and the Daytime halo tab's per-order/per-assigned-user reconciliation.
 - **Rule:** net revenue less hour-specific rider cost and ₹7 packaging; night additionally includes
   every enabled store-night at ₹2,300, even when it has no orders.
 
 ## M3: 12 business questions
 
-- **Answers and query descriptions:** [M3 report section](reports/analysis_report.md)
+- **Answers and query descriptions:** M3 in the [DOCX report](reports/Zippto_Night_Owl_Analysis_Report.docx)
+  and [Markdown report](reports/analysis_report.md)
 - **Executable SQL:** [`sql/answers.sql`](sql/answers.sql)
 - **Answer engine:** [`src/analysis.py`](src/analysis.py) → `answers`
 
@@ -47,7 +53,8 @@ This index maps the challenge rubric to the code, report, SQL, and live dashboar
 
 - **Implementation:** [`src/analysis.py`](src/analysis.py) → `experiment_readout`,
   `_randomization_checks`, and `_weekly_night_readout`
-- **Report:** [M4 experiment section](reports/analysis_report.md)
+- **Report:** M4 in the [DOCX report](reports/Zippto_Night_Owl_Analysis_Report.docx)
+  and [Markdown report](reports/analysis_report.md)
 - **Dashboard:** experiment section above the bonus tabs
 - **Checks:** exact 50:50 SRM test; city and pre-launch balance; intention-to-treat conversion,
   frequency, AOV and variable margin; confidence intervals and p-values; week-by-week novelty.
@@ -65,7 +72,8 @@ This index maps the challenge rubric to the code, report, SQL, and live dashboar
 ## M6: CFO memo
 
 - **Standalone one-page memo:** [`reports/cfo_memo.md`](reports/cfo_memo.md)
-- **Included in the report:** [`reports/analysis_report.md`](reports/analysis_report.md)
+- **Included in the DOCX report:** [`reports/Zippto_Night_Owl_Analysis_Report.docx`](reports/Zippto_Night_Owl_Analysis_Report.docx)
+- **Analysis source:** [`reports/analysis_report.md`](reports/analysis_report.md)
 - **Decision:** no blanket overnight free-delivery rollout; require positive fully loaded economics
   in a targeted follow-up.
 
@@ -105,6 +113,9 @@ python -m src.build_report
 python -m unittest discover -s tests -v
 python -m streamlit run app.py
 ```
+
+To rebuild the DOCX deliverable, install `python-docx` and Pillow, then run
+`python reports/build_docx_report.py`.
 
 The GitHub Actions workflow runs the Python suite and a Streamlit AppTest smoke check on pushes
 and pull requests.

@@ -4,7 +4,9 @@
   <p>
     <a href="https://zipptonightowl-fxcjtrgdyr6uvtqp3w25uk.streamlit.app/"><strong>Open the live dashboard →</strong></a>
     ·
-    <a href="reports/analysis_report.md">Read the analysis</a>
+    <a href="reports/Zippto_Night_Owl_Analysis_Report.docx">Download the illustrated DOCX report</a>
+    ·
+    <a href="reports/analysis_report.md">Read the Markdown analysis</a>
     ·
     <a href="reports/cfo_memo.md">CFO memo</a>
   </p>
@@ -50,8 +52,10 @@ flowchart LR
 | Start here | What you'll find |
 |---|---|
 | [Submission map](SUBMISSION_MAP.md) | M1–M7, all 12 questions, bonuses, and where each is implemented |
+| [Illustrated DOCX report](reports/Zippto_Night_Owl_Analysis_Report.docx) | Executive decision, flow diagrams, charts, full answer tables, methods, and SQL appendix |
 | [Analysis report](reports/analysis_report.md) | Answer table with query references, quality counts, economics, experiment, halo, forecast |
 | [CFO memo](reports/cfo_memo.md) | One-page decision, evidence, and risks |
+| [`reports/build_docx_report.py`](reports/build_docx_report.py) | Rebuilds the DOCX from the checked-in analysis and SQL |
 | [`sql/answers.sql`](sql/answers.sql) | DuckDB queries for the business questions and bonus checks |
 | [`app.py`](app.py) | Dashboard filters, charts, drill-down, forecast, and safe Ask the Data templates |
 | [CI workflow](.github/workflows/ci.yml) | Python tests and Streamlit AppTest smoke check |
@@ -75,6 +79,13 @@ python -m pip install -r requirements.txt
 python -m src.build_report
 python -m unittest discover -s tests -v
 python -m streamlit run app.py
+```
+
+To regenerate the illustrated Word report:
+
+```powershell
+python -m pip install python-docx Pillow
+python reports/build_docx_report.py
 ```
 
 To execute the DuckDB answer script after building the processed tables:
