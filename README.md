@@ -6,7 +6,7 @@ losing money, and what did the free-delivery experiment change?
 ## What is in this repo
 
 - `app.py` — Streamlit dashboard with city, hour-band, launch-week and experiment-group filters,
-  order drill-down, unit economics and experiment trend.
+  order drill-down, unit economics, confidence-banded experiment trend and daytime-halo bonus.
 - `src/analysis.py` — deterministic cleaning, unit economics, answer metrics and experiment
   statistics.
 - `src/build_report.py` — regenerates the answer report and local SQL-ready processed tables.
@@ -34,7 +34,7 @@ repository root. The source CSVs remain unchanged.
 
 Connect this public GitHub repository to Streamlit Community Cloud, choose branch `main`, set
 `app.py` as the entry point, and deploy. The live dashboard URL is separate from the source repo;
-add it to the project submission after verifying it in a signed-out browser.
+the public dashboard is [Zippto Night Owl on Streamlit](https://zipptonightowl-fxcjtrgdyr6uvtqp3w25uk.streamlit.app/).
 
 ## Definitions and assumptions
 

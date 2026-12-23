@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from src.analysis import answers, load_study
@@ -80,6 +81,7 @@ with st.sidebar:
         "Launch week",
         options=available_weeks,
         value=(available_weeks[0], available_weeks[-1]),
+        key="launch_week_range_v2",
     )
     selected_groups = st.multiselect("Experiment group", groups, default=groups)
 
@@ -143,15 +145,46 @@ on_time_rate = (
 
 metric_cols = st.columns(6)
 metric_cols[0].metric("Delivered orders", f"{order_count:,}")
-metric_cols[1].metric("Net GMV", f"₹{net_gmv:,.0f}" if order_count else "—")
+metric_cols[1].metric(
+    "Net GMV",
+    f"₹{net_gmv:,.0f}" if order_count else "—",
+    help=(
+        "GMV less linked refunds for the current city, hour-band, week, "
+        "and experiment-group filters."
+    ),
+)
 metric_cols[2].metric(
-    "AOV (gross GMV)", f"₹{average_order_value:,.0f}" if average_order_value is not None else "—"
+    "AOV (gross GMV)",
+    f"₹{average_order_value:,.0f}" if average_order_value is not None else "—",
+    help="Mean order GMV before discounts and refunds, for the current dashboard filters.",
 )
 metric_cols[3].metric(
-    "Contribution / order", f"₹{margin_per_order:,.2f}" if margin_per_order is not None else "—"
+    "Contribution / order",
+    f"₹{margin_per_order:,.2f}" if margin_per_order is not None else "—",
+    help=(
+        "Filtered variable contribution less the selected share of night store overhead, "
+        "divided by filtered orders."
+    ),
 )
-metric_cols[4].metric("Night repeat rate", f"{repeat_rate:.1%}" if repeat_rate is not None else "—")
-metric_cols[5].metric("On-time", f"{on_time_rate:.1%}" if on_time_rate is not None else "—")
+metric_cols[4].metric(
+    "Night repeat (night cohort)",
+    f"{repeat_rate:.1%}" if repeat_rate is not None else "—",
+    help=(
+        "Among customers with at least one night order in the filtered city/week/group cohort, "
+        "the share with 2+ night orders. The night band must be selected."
+    ),
+)
+metric_cols[5].metric(
+    "On-time",
+    f"{on_time_rate:.1%}" if on_time_rate is not None else "—",
+    help="Share of filtered delivered orders delivered within the promised minutes.",
+)
+st.caption(
+    f"Dashboard selection: launch weeks {week_range[0]}–{week_range[1]}; "
+    f"{len(selected_cities)} cities; {len(selected_bands)} hour bands; "
+    f"{len(selected_groups)} experiment groups. KPIs, charts, and drill-down use this selection. "
+    "The experiment readout below uses all assigned users since launch."
+)
 st.caption(
     f"Night store overhead allocated in this selection: ₹{fixed_cost:,.0f}. "
     "For experiment-group filters, active-night costs follow order share and zero-order-night "
@@ -205,11 +238,31 @@ with right:
             y="margin_per_order",
             color="hour_band",
             barmode="group",
+            text_auto=".1f",
+            hover_data={
+                "order_count": ":,",
+                "allocated_cost": ":,.0f",
+                "variable_margin": ":,.2f",
+            },
             labels={
                 "city": "City",
                 "margin_per_order": "Contribution / order (₹)",
                 "hour_band": "Hour band",
+                "order_count": "Orders",
+                "allocated_cost": "Allocated night store cost (₹)",
+                "variable_margin": "Variable contribution (₹)",
             },
+        )
+        margin_plot.update_traces(
+            texttemplate="₹%{y:.1f}",
+            textposition="outside",
+            cliponaxis=False,
+        )
+        margin_plot.update_yaxes(tickformat=".0f", automargin=True, zeroline=True)
+        margin_plot.update_layout(
+            uniformtext_minsize=9,
+            uniformtext_mode="hide",
+            legend_title_text="Hour band",
         )
         margin_plot.add_hline(y=0, line_dash="dash", line_color="gray")
         st.plotly_chart(margin_plot, width="stretch")
@@ -228,12 +281,52 @@ drill_columns = [
     "promised_minutes",
     "delivered_minutes",
 ]
+drill_data = filtered[drill_columns].sort_values("created_at", ascending=False).copy()
+drill_data = drill_data.rename(
+    columns={
+        "created_at": "Order time (IST)",
+        "experiment_group": "Experiment group",
+        "gmv": "GMV (₹)",
+        "discount": "Discount (₹)",
+        "refunded_gmv": "Refund (₹)",
+        "margin_before_store": "Margin before store (₹)",
+        "promised_minutes": "Promised (min)",
+        "delivered_minutes": "Delivered (min)",
+    }
+)
+for column in ("GMV (₹)", "Discount (₹)", "Refund (₹)", "Margin before store (₹)"):
+    drill_data[column] = drill_data[column].round(2)
+for column in ("Promised (min)", "Delivered (min)"):
+    drill_data[column] = drill_data[column].round().astype("Int64")
 selection = st.dataframe(
-    filtered[drill_columns].sort_values("created_at", ascending=False),
+    drill_data,
     width="stretch",
     hide_index=True,
     on_select="rerun",
     selection_mode="single-row",
+    column_config={
+        "order_id": st.column_config.TextColumn("Order ID", width="small"),
+        "Order time (IST)": st.column_config.DatetimeColumn(
+            "Order time (IST)", format="YYYY-MM-DD HH:mm", width="medium"
+        ),
+        "city": st.column_config.TextColumn("City", width="small"),
+        "hour_band": st.column_config.TextColumn("Hour band", width="small"),
+        "Experiment group": st.column_config.TextColumn("Experiment group", width="small"),
+        "GMV (₹)": st.column_config.NumberColumn("GMV (₹)", format="%.2f", width="small"),
+        "Discount (₹)": st.column_config.NumberColumn(
+            "Discount (₹)", format="%.2f", width="small"
+        ),
+        "Refund (₹)": st.column_config.NumberColumn("Refund (₹)", format="%.2f", width="small"),
+        "Margin before store (₹)": st.column_config.NumberColumn(
+            "Margin before store (₹)", format="%.2f", width="small"
+        ),
+        "Promised (min)": st.column_config.NumberColumn(
+            "Promised (min)", format="%d", width="small"
+        ),
+        "Delivered (min)": st.column_config.NumberColumn(
+            "Delivered (min)", format="%d", width="small"
+        ),
+    },
 )
 selected_rows = selection.selection.rows
 if selected_rows:
@@ -264,16 +357,94 @@ st.caption(
 )
 weekly_experiment = pd.DataFrame(experiment["weekly_night_orders"])
 if not weekly_experiment.empty:
-    weekly_plot = px.line(
-        weekly_experiment,
-        x="week",
-        y=["control_mean", "free_delivery_mean"],
-        markers=True,
-        labels={"week": "Launch week", "value": "Night orders / assigned user", "variable": "Group"},
+    weekly_plot = go.Figure()
+    weeks = weekly_experiment["week"]
+    for name, mean_column, low_column, high_column, color, fill_color in (
+        (
+            "Control",
+            "control_mean",
+            "control_ci95_low",
+            "control_ci95_high",
+            "#4C78A8",
+            "rgba(76, 120, 168, 0.14)",
+        ),
+        (
+            "Free delivery",
+            "free_delivery_mean",
+            "free_delivery_ci95_low",
+            "free_delivery_ci95_high",
+            "#F58518",
+            "rgba(245, 133, 24, 0.14)",
+        ),
+    ):
+        weekly_plot.add_trace(
+            go.Scatter(
+                x=weeks,
+                y=weekly_experiment[low_column],
+                mode="lines",
+                line={"width": 0},
+                showlegend=False,
+                hoverinfo="skip",
+                legendgroup=name,
+            )
+        )
+        weekly_plot.add_trace(
+            go.Scatter(
+                x=weeks,
+                y=weekly_experiment[high_column],
+                mode="lines",
+                line={"width": 0},
+                fill="tonexty",
+                fillcolor=fill_color,
+                showlegend=False,
+                hoverinfo="skip",
+                legendgroup=name,
+            )
+        )
+        weekly_plot.add_trace(
+            go.Scatter(
+                x=weeks,
+                y=weekly_experiment[mean_column],
+                mode="lines+markers",
+                name=name,
+                line={"color": color, "width": 3},
+                marker={"color": color, "size": 8},
+                customdata=list(
+                    zip(weekly_experiment[low_column], weekly_experiment[high_column])
+                ),
+                hovertemplate=(
+                    "Launch week %{x}<br>%{fullData.name}: %{y:.3f}"
+                    "<br>95% CI: [%{customdata[0]:.3f}, %{customdata[1]:.3f}]<extra></extra>"
+                ),
+                legendgroup=name,
+            )
+        )
+    weekly_plot.update_layout(
+        xaxis_title="Launch week",
+        yaxis_title="Night orders / assigned user",
+        legend_title_text="Assigned group",
+        hovermode="x unified",
     )
     st.plotly_chart(weekly_plot, width="stretch")
+    st.caption(
+        "Shaded bands are 95% t-intervals for each group's weekly mean. Weekly points are "
+        "descriptive; use the overall intention-to-treat estimate above for the experiment result."
+    )
 
-with st.expander("How to read the economics"):
+daytime = experiment["day_orders_per_assigned_user"]
+st.subheader("Bonus: daytime halo effect")
+st.caption("Do users assigned to free delivery at night also place more daytime orders?")
+day_cols = st.columns(3)
+day_cols[0].metric("Control day orders / user", f"{daytime['control_mean']:.3f}")
+day_cols[1].metric("Free-delivery day orders / user", f"{daytime['free_delivery_mean']:.3f}")
+day_cols[2].metric("Difference / user", f"{daytime['difference']:+.3f}")
+st.caption(
+    f"Free delivery minus control; 95% CI [{daytime['ci95_low']:.3f}, "
+    f"{daytime['ci95_high']:.3f}], p={daytime['p_value']:.3g}. "
+    "This intention-to-treat comparison includes all assigned users."
+)
+
+with st.expander("How to read the economics", expanded=True):
     st.markdown(
         """
         - Net revenue = 22% × (GMV − discount − linked refund) + delivery fee.

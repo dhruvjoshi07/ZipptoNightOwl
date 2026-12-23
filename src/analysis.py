@@ -380,6 +380,16 @@ def _welch_summary(control: np.ndarray, treatment: np.ndarray) -> dict:
     }
 
 
+def _mean_ci95(values: np.ndarray) -> tuple[float, float]:
+    values = np.asarray(values, dtype=float)
+    mean = float(values.mean())
+    if len(values) < 2:
+        return mean, mean
+    se = values.std(ddof=1) / np.sqrt(len(values))
+    critical = stats.t.ppf(0.975, len(values) - 1)
+    return float(mean - critical * se), float(mean + critical * se)
+
+
 def _ratio_difference_ci(
     control_num: np.ndarray,
     control_den: np.ndarray,
@@ -474,6 +484,10 @@ def experiment_readout(study: Study) -> dict:
     outputs["orders_per_assigned_user"] = _welch_summary(
         user.loc[control, "order_count"], user.loc[treatment, "order_count"]
     )
+    user["day_orders"] = user["order_count"] - user["night_orders"]
+    outputs["day_orders_per_assigned_user"] = _welch_summary(
+        user.loc[control, "day_orders"], user.loc[treatment, "day_orders"]
+    )
     night_order_readout = _welch_summary(
         user.loc[control, "night_orders"], user.loc[treatment, "night_orders"]
     )
@@ -549,13 +563,18 @@ def _weekly_night_readout(study: Study) -> list[dict]:
         per_user["night_orders"] = per_user["night_orders"].fillna(0)
         ctrl = per_user["experiment_group"].eq("control")
         free = per_user["experiment_group"].eq("free_delivery")
+        control_values = per_user.loc[ctrl, "night_orders"].to_numpy()
+        free_values = per_user.loc[free, "night_orders"].to_numpy()
+        control_ci = _mean_ci95(control_values)
+        free_ci = _mean_ci95(free_values)
         result.append(
             {
                 "week": week,
-                **_welch_summary(
-                    per_user.loc[ctrl, "night_orders"],
-                    per_user.loc[free, "night_orders"],
-                ),
+                **_welch_summary(control_values, free_values),
+                "control_ci95_low": control_ci[0],
+                "control_ci95_high": control_ci[1],
+                "free_delivery_ci95_low": free_ci[0],
+                "free_delivery_ci95_high": free_ci[1],
             }
         )
     return result

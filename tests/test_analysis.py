@@ -66,6 +66,7 @@ class ChallengeDataTests(unittest.TestCase):
         experiment = self.answer["12"]
         aov = experiment["aov"]
         night = experiment["night_orders_per_assigned_user"]
+        weekly = experiment["weekly_night_orders"]
 
         self.assertLess(aov["ci95_low"], aov["difference"])
         self.assertGreater(aov["ci95_high"], aov["difference"])
@@ -78,6 +79,15 @@ class ChallengeDataTests(unittest.TestCase):
                 - 1
             ),
         )
+        self.assertEqual(len(weekly), 8)
+        for week in weekly:
+            self.assertLessEqual(week["control_ci95_low"], week["control_mean"])
+            self.assertGreaterEqual(week["control_ci95_high"], week["control_mean"])
+            self.assertLessEqual(week["free_delivery_ci95_low"], week["free_delivery_mean"])
+            self.assertGreaterEqual(week["free_delivery_ci95_high"], week["free_delivery_mean"])
+        day = experiment["day_orders_per_assigned_user"]
+        self.assertLess(day["ci95_low"], day["difference"])
+        self.assertGreater(day["ci95_high"], day["difference"])
 
     def test_ratio_interval_uses_user_clustered_variance(self):
         result = _ratio_difference_ci(
