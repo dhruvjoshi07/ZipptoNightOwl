@@ -27,7 +27,7 @@ jobs:
         run: python -m pip install -r requirements.txt pytest
 
       - name: Run analysis tests
-        run: pytest -q
+        run: python -m pytest -q
 
       - name: Smoke-test dashboard and combined filters
         run: |
