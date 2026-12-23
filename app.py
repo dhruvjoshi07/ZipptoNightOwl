@@ -296,18 +296,18 @@ drill_data = filtered[drill_columns].sort_values("created_at", ascending=False).
 drill_data = drill_data.rename(
     columns={
         "created_at": "Order time (IST)",
-        "experiment_group": "Experiment group",
+        "experiment_group": "Exp. group",
         "gmv": "GMV (₹)",
         "discount": "Discount (₹)",
         "refunded_gmv": "Refund (₹)",
-        "margin_before_store": "Margin before store (₹)",
-        "promised_minutes": "Promised (min)",
-        "delivered_minutes": "Delivered (min)",
+        "margin_before_store": "Margin pre-store (₹)",
+        "promised_minutes": "Prom. min",
+        "delivered_minutes": "Deliv. min",
     }
 )
-for column in ("GMV (₹)", "Discount (₹)", "Refund (₹)", "Margin before store (₹)"):
+for column in ("GMV (₹)", "Discount (₹)", "Refund (₹)", "Margin pre-store (₹)"):
     drill_data[column] = drill_data[column].round(2)
-for column in ("Promised (min)", "Delivered (min)"):
+for column in ("Prom. min", "Deliv. min"):
     drill_data[column] = drill_data[column].round().astype("Int64")
 selection = st.dataframe(
     drill_data,
@@ -322,20 +322,23 @@ selection = st.dataframe(
         ),
         "city": st.column_config.TextColumn("City", width="small"),
         "hour_band": st.column_config.TextColumn("Hour band", width="small"),
-        "Experiment group": st.column_config.TextColumn("Experiment group", width="small"),
+        "Exp. group": st.column_config.TextColumn("Exp. group", width="small"),
         "GMV (₹)": st.column_config.NumberColumn("GMV (₹)", format="%.2f", width="small"),
         "Discount (₹)": st.column_config.NumberColumn(
             "Discount (₹)", format="%.2f", width="small"
         ),
         "Refund (₹)": st.column_config.NumberColumn("Refund (₹)", format="%.2f", width="small"),
-        "Margin before store (₹)": st.column_config.NumberColumn(
-            "Margin before store (₹)", format="%.2f", width="small"
+        "Margin pre-store (₹)": st.column_config.NumberColumn(
+            "Margin pre-store (₹)",
+            format="%.2f",
+            width="medium",
+            help="Variable contribution per order before night store overhead.",
         ),
-        "Promised (min)": st.column_config.NumberColumn(
-            "Promised (min)", format="%d", width="small"
+        "Prom. min": st.column_config.NumberColumn(
+            "Prom. min", format="%d", width="small", help="Promised delivery time in minutes."
         ),
-        "Delivered (min)": st.column_config.NumberColumn(
-            "Delivered (min)", format="%d", width="small"
+        "Deliv. min": st.column_config.NumberColumn(
+            "Deliv. min", format="%d", width="small", help="Actual delivery time in minutes."
         ),
     },
 )
