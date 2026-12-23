@@ -143,7 +143,7 @@ on_time_rate = (
     else None
 )
 
-metric_cols = st.columns(6)
+metric_cols = st.columns(3)
 metric_cols[0].metric("Delivered orders", f"{order_count:,}")
 metric_cols[1].metric(
     "Net GMV",
@@ -158,7 +158,8 @@ metric_cols[2].metric(
     f"₹{average_order_value:,.0f}" if average_order_value is not None else "—",
     help="Mean order GMV before discounts and refunds, for the current dashboard filters.",
 )
-metric_cols[3].metric(
+secondary_metric_cols = st.columns(3)
+secondary_metric_cols[0].metric(
     "Contribution / order",
     f"₹{margin_per_order:,.2f}" if margin_per_order is not None else "—",
     help=(
@@ -166,15 +167,15 @@ metric_cols[3].metric(
         "divided by filtered orders."
     ),
 )
-metric_cols[4].metric(
-    "Night repeat (night cohort)",
+secondary_metric_cols[1].metric(
+    "Night repeat rate",
     f"{repeat_rate:.1%}" if repeat_rate is not None else "—",
     help=(
         "Among customers with at least one night order in the filtered city/week/group cohort, "
         "the share with 2+ night orders. The night band must be selected."
     ),
 )
-metric_cols[5].metric(
+secondary_metric_cols[2].metric(
     "On-time",
     f"{on_time_rate:.1%}" if on_time_rate is not None else "—",
     help="Share of filtered delivered orders delivered within the promised minutes.",
@@ -240,6 +241,7 @@ with right:
             barmode="group",
             text_auto=".1f",
             hover_data={
+                "margin_per_order": ":.2f",
                 "order_count": ":,",
                 "allocated_cost": ":,.0f",
                 "variable_margin": ":,.2f",
@@ -266,6 +268,15 @@ with right:
         )
         margin_plot.add_hline(y=0, line_dash="dash", line_color="gray")
         st.plotly_chart(margin_plot, width="stretch")
+        night_city_margin = margin_chart.loc[
+            margin_chart["hour_band"].eq("Night (00-03)")
+        ].sort_values("city")
+        if not night_city_margin.empty:
+            night_values = " · ".join(
+                f"{row.city}: ₹{row.margin_per_order:,.2f}"
+                for row in night_city_margin.itertuples()
+            )
+            st.caption(f"Night contribution / order — {night_values}")
 
 st.subheader("Order-level drill-down")
 drill_columns = [
