@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -22,16 +21,26 @@ CITY_ALIASES = {
 }
 
 
-@dataclass
 class Study:
-    orders: pd.DataFrame
-    refunds: pd.DataFrame
-    store_nights: pd.DataFrame
-    assignments: pd.DataFrame
-    customers: pd.DataFrame
-    costs: dict
-    quality: dict
-    launch_end: pd.Timestamp
+    def __init__(
+        self,
+        orders: pd.DataFrame,
+        refunds: pd.DataFrame,
+        store_nights: pd.DataFrame,
+        assignments: pd.DataFrame,
+        customers: pd.DataFrame,
+        costs: dict,
+        quality: dict,
+        launch_end: pd.Timestamp,
+    ) -> None:
+        self.orders = orders
+        self.refunds = refunds
+        self.store_nights = store_nights
+        self.assignments = assignments
+        self.customers = customers
+        self.costs = costs
+        self.quality = quality
+        self.launch_end = launch_end
 
 
 def _normalize_city(values: pd.Series) -> pd.Series:
