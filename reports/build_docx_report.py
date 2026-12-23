@@ -652,9 +652,10 @@ def add_contents(document: Document) -> None:
         ("04", "M2 · Unit economics by city and hour"),
         ("05", "M3 · Twelve business questions and answers"),
         ("06", "M4 · Randomized experiment and novelty"),
-        ("07", "Growth bonus · Daytime halo and four-week forecast"),
-        ("08", "Margin reconciliation, AI judgment and limitations"),
-        ("09", "Appendix · Executable DuckDB SQL"),
+        ("07", "M5 · Interactive dashboard"),
+        ("08", "Growth bonus · Daytime halo and four-week forecast"),
+        ("09", "Margin reconciliation, AI judgment and limitations"),
+        ("10", "Appendix · Executable DuckDB SQL"),
     ]
     table = document.add_table(rows=0, cols=2)
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -737,6 +738,8 @@ def parse_markdown_report(document: Document, markdown: str, visuals: dict[str, 
             flush_paragraph()
             level = len(heading_match.group(1)) - 1
             heading = heading_match.group(2).replace("**", "")
+            if heading.startswith("Growth bonus —"):
+                add_dashboard_companion(document)
             if heading.startswith("CFO memo"):
                 while index < len(lines) and not lines[index].strip().startswith("## M1"):
                     index += 1
@@ -834,6 +837,44 @@ def add_cfo_memo(document: Document) -> None:
     document.add_heading("Risks and decision gate", level=2)
     p = document.add_paragraph()
     add_inline(p, "Only eight post-launch weeks are observed; the four-week forecast is a short-range baseline. The night-user/daytime comparison is observational. Experiment margin is variable contribution before shared fixed overhead. **Gate scale-up on positive fully loaded margin** in a city-stratified follow-up with exposure, refund and service-level guardrails.")
+    document.add_page_break()
+
+
+def add_dashboard_companion(document: Document) -> None:
+    document.add_page_break()
+    document.add_heading("M5 · Interactive dashboard", level=1)
+    paragraph = document.add_paragraph()
+    add_inline(paragraph, "The public dashboard complements this report with interactive filters, charts, and order-level drill-down. Open it here: ")
+    add_hyperlink(paragraph, "Zippto Night Owl live dashboard", "https://zipptonightowl-fxcjtrgdyr6uvtqp3w25uk.streamlit.app/")
+    paragraph.add_run(".")
+
+    dashboard_items = [
+        ("FILTERS", "City · hour band · launch week (default 1–8) · experiment group"),
+        ("CORE KPIs", "Delivered orders · net GMV · gross AOV · contribution/order · night repeat rate · on-time share"),
+        ("DRILL-DOWN", "Orders by week, contribution by city/hour band, and order-level details"),
+        ("DECISION TABS", "Experiment readout · daytime halo · four-week night forecast · safe Ask the Data templates"),
+    ]
+    table = document.add_table(rows=0, cols=2)
+    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+    table.style = "Table Grid"
+    for index, (label, text) in enumerate(dashboard_items):
+        cells = table.add_row().cells
+        set_cell_shading(cells[0], NAVY)
+        set_cell_shading(cells[1], WHITE if index % 2 == 0 else "F5F8FC")
+        for cell in cells:
+            set_cell_margins(cell, top=150, bottom=150, start=180, end=180)
+            cell.vertical_alignment = WD_CELL_VERTICAL_ALIGNMENT.CENTER
+        p = cells[0].paragraphs[0]
+        run = p.add_run(label)
+        run.bold = True
+        run.font.size = Pt(9)
+        run.font.color.rgb = RGBColor.from_string(WHITE)
+        p = cells[1].paragraphs[0]
+        add_inline(p, text, 9.2)
+
+    document.add_heading("How it connects to the report", level=2)
+    paragraph = document.add_paragraph()
+    add_inline(paragraph, "The dashboard uses the same cleaned delivered-order population and contribution-margin logic documented here. Its week filter defaults to the full eight-week launch period; changing filters updates the KPIs and drill-down together. The experiment readout remains an all-assigned-user intention-to-treat analysis.")
     document.add_page_break()
 
 
