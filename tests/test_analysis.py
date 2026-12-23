@@ -9,6 +9,8 @@ from src.analysis import (
     answers,
     load_study,
     margin_by_city_band,
+    margin_reconciliation,
+    night_demand_forecast,
 )
 
 
@@ -100,6 +102,93 @@ class ChallengeDataTests(unittest.TestCase):
         self.assertAlmostEqual(result["difference"], 340 / 3 - 200 / 3)
         self.assertLess(result["ci95_low"], result["difference"])
         self.assertGreater(result["ci95_high"], result["difference"])
+
+    def test_daytime_halo_separates_randomized_effect_from_night_user_cohort(self):
+        experiment = self.answer["12"]
+        assigned_users = sum(experiment["assigned_users"].values())
+        cohort = experiment["daytime_by_night_cohort"]
+
+        self.assertEqual(cohort["night_users"] + cohort["non_night_users"], assigned_users)
+        self.assertIn("Fisher exact", experiment["daytime_conversion"]["p_value_method"])
+        self.assertIn("Clopper-Pearson", experiment["daytime_conversion"]["ci_method"])
+        for result in (
+            experiment["day_orders_per_assigned_user"],
+            experiment["day_gmv_per_assigned_user"],
+            cohort["day_orders_per_user"],
+            cohort["day_gmv_per_user"],
+        ):
+            self.assertLessEqual(result["ci95_low"], result["difference"])
+            self.assertGreaterEqual(result["ci95_high"], result["difference"])
+
+    def test_sample_ratio_check_uses_exact_50_50_binomial_test(self):
+        srm = self.answer["12"]["baseline"]["sample_ratio_mismatch"]
+
+        self.assertEqual(srm["control"] + srm["free_delivery"], 42000)
+        self.assertAlmostEqual(srm["expected_control_share"], 0.5)
+        self.assertIn("exact binomial", srm["p_value_method"])
+        self.assertGreater(srm["p_value"], 0.05)
+
+    def test_margin_reconciliation_ties_to_business_answer_and_user_denominator(self):
+        reconciliation = margin_reconciliation(self.study).set_index("period")
+        night = reconciliation.loc["Night"]
+        day = reconciliation.loc["Day"]
+        all_orders = reconciliation.loc["All launch orders"]
+
+        self.assertAlmostEqual(
+            night["fully_loaded_margin_per_order"],
+            self.answer["6"]["night_margin_per_order_inr"],
+        )
+        self.assertAlmostEqual(
+            day["fully_loaded_margin_per_order"],
+            self.answer["6"]["day_margin_per_order_inr"],
+        )
+        self.assertAlmostEqual(
+            night["fully_loaded_margin_per_assigned_user"]
+            + day["fully_loaded_margin_per_assigned_user"],
+            all_orders["fully_loaded_margin_per_assigned_user"],
+        )
+        self.assertEqual(
+            int(all_orders["assigned_users"]),
+            sum(self.answer["12"]["assigned_users"].values()),
+        )
+        experiment = self.answer["12"]
+        assigned = experiment["assigned_users"]
+        all_assigned = sum(assigned.values())
+        group_variable_margin = (
+            experiment["margin_before_store_per_assigned_user"]["control_mean"]
+            * assigned["control"]
+            + experiment["margin_before_store_per_assigned_user"][
+                "free_delivery_mean"
+            ]
+            * assigned["free_delivery"]
+        )
+        self.assertAlmostEqual(
+            group_variable_margin / all_assigned,
+            all_orders["variable_margin_per_assigned_user"],
+        )
+
+    def test_four_week_city_forecast_has_nonnegative_uncertainty_bands(self):
+        forecast = night_demand_forecast(self.study)
+        daily = forecast["daily"]
+        weekly = forecast["weekly"]
+
+        self.assertEqual(daily.groupby("city").size().to_dict(), {
+            "All cities": 28,
+            "Bengaluru": 28,
+            "Gurugram": 28,
+            "Hyderabad": 28,
+            "Mumbai": 28,
+        })
+        self.assertEqual(len(weekly), 20)
+        self.assertTrue((daily["prediction95_low"] >= 0).all())
+        self.assertTrue(
+            (daily["prediction95_low"] <= daily["forecast_orders"]).all()
+        )
+        self.assertTrue(
+            (daily["prediction95_high"] >= daily["forecast_orders"]).all()
+        )
+        self.assertEqual(sorted(weekly["forecast_week"].unique()), [1, 2, 3, 4])
+        self.assertIn("weekday effects", forecast["model"])
 
 
 if __name__ == "__main__":

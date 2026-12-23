@@ -5,7 +5,13 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.analysis import answers, load_study
+from src.analysis import (
+    LAUNCH_DATE,
+    answers,
+    load_study,
+    margin_reconciliation,
+    night_demand_forecast,
+)
 
 
 st.set_page_config(page_title="Zippto Night Owl", page_icon="🌙", layout="wide")
@@ -369,6 +375,100 @@ st.caption(
     "Margin in the experiment is variable contribution per assigned user before fixed store-night "
     "overhead; that overhead is shared and not causally attributable to a random user."
 )
+srm = experiment["baseline"]["sample_ratio_mismatch"]
+conversion = experiment["conversion"]
+overall_frequency = experiment["orders_per_assigned_user"]
+st.caption(
+    f"SRM check: {srm['control']:,} control vs {srm['free_delivery']:,} free-delivery users "
+    f"(exact p={srm['p_value']:.3f}). Conversion: "
+    f"{conversion['control_mean']:.2%} vs {conversion['free_delivery_mean']:.2%} "
+    f"({conversion['difference'] * 100:+.2f} pp; exact 95% CI "
+    f"[{conversion['ci95_low'] * 100:+.2f}, {conversion['ci95_high'] * 100:+.2f}] pp; "
+    f"p={conversion['p_value']:.3g}). Overall orders/user changed "
+    f"{overall_frequency['difference']:+.3f} (p={overall_frequency['p_value']:.3g}), "
+    "consistent with a frequency rather than conversion effect."
+)
+with st.expander("Full intention-to-treat effect readout"):
+    order_frequency = experiment["orders_per_assigned_user"]
+    aov_result = experiment["aov"]
+    variable_margin = experiment["margin_before_store_per_assigned_user"]
+    night_margin = experiment["night_margin_before_store_per_assigned_user"]
+    itt_table = pd.DataFrame(
+        [
+            {
+                "Metric": "Conversion",
+                "Control": f"{conversion['control_mean']:.2%}",
+                "Free delivery": f"{conversion['free_delivery_mean']:.2%}",
+                "Difference (95% CI)": (
+                    f"{conversion['difference'] * 100:+.2f} pp "
+                    f"[{conversion['ci95_low'] * 100:+.2f}, "
+                    f"{conversion['ci95_high'] * 100:+.2f}] pp"
+                ),
+                "p": f"{conversion['p_value']:.3g}",
+            },
+            {
+                "Metric": "Orders / assigned user",
+                "Control": f"{order_frequency['control_mean']:.3f}",
+                "Free delivery": f"{order_frequency['free_delivery_mean']:.3f}",
+                "Difference (95% CI)": (
+                    f"{order_frequency['difference']:+.3f} "
+                    f"[{order_frequency['ci95_low']:+.3f}, "
+                    f"{order_frequency['ci95_high']:+.3f}]"
+                ),
+                "p": f"{order_frequency['p_value']:.3g}",
+            },
+            {
+                "Metric": "Night orders / assigned user",
+                "Control": f"{experiment['night_orders_per_assigned_user']['control_mean']:.3f}",
+                "Free delivery": (
+                    f"{experiment['night_orders_per_assigned_user']['free_delivery_mean']:.3f}"
+                ),
+                "Difference (95% CI)": (
+                    f"{experiment['night_orders_per_assigned_user']['difference']:+.3f} "
+                    f"[{experiment['night_orders_per_assigned_user']['ci95_low']:+.3f}, "
+                    f"{experiment['night_orders_per_assigned_user']['ci95_high']:+.3f}]"
+                ),
+                "p": f"{experiment['night_orders_per_assigned_user']['p_value']:.3g}",
+            },
+            {
+                "Metric": "Gross AOV (₹ / order)",
+                "Control": f"₹{aov_result['control_mean']:,.2f}",
+                "Free delivery": f"₹{aov_result['free_delivery_mean']:,.2f}",
+                "Difference (95% CI)": (
+                    f"₹{aov_result['difference']:+,.2f} "
+                    f"[₹{aov_result['ci95_low']:+,.2f}, ₹{aov_result['ci95_high']:+,.2f}]"
+                ),
+                "p": f"{aov_result['p_value']:.3g}",
+            },
+            {
+                "Metric": "Variable contribution / assigned user",
+                "Control": f"₹{variable_margin['control_mean']:,.2f}",
+                "Free delivery": f"₹{variable_margin['free_delivery_mean']:,.2f}",
+                "Difference (95% CI)": (
+                    f"₹{variable_margin['difference']:+,.2f} "
+                    f"[₹{variable_margin['ci95_low']:+,.2f}, "
+                    f"₹{variable_margin['ci95_high']:+,.2f}]"
+                ),
+                "p": f"{variable_margin['p_value']:.3g}",
+            },
+            {
+                "Metric": "Night variable contribution / assigned user",
+                "Control": f"₹{night_margin['control_mean']:,.2f}",
+                "Free delivery": f"₹{night_margin['free_delivery_mean']:,.2f}",
+                "Difference (95% CI)": (
+                    f"₹{night_margin['difference']:+,.2f} "
+                    f"[₹{night_margin['ci95_low']:+,.2f}, "
+                    f"₹{night_margin['ci95_high']:+,.2f}]"
+                ),
+                "p": f"{night_margin['p_value']:.3g}",
+            },
+        ]
+    )
+    st.dataframe(itt_table, width="stretch", hide_index=True)
+    st.caption(
+        "Conversion uses exact tests/intervals; continuous outcomes use user-level Welch "
+        "intervals, except AOV which uses a user-clustered ratio interval."
+    )
 weekly_experiment = pd.DataFrame(experiment["weekly_night_orders"])
 if not weekly_experiment.empty:
     weekly_plot = go.Figure()
@@ -445,18 +545,294 @@ if not weekly_experiment.empty:
         "descriptive; use the overall intention-to-treat estimate above for the experiment result."
     )
 
-daytime = experiment["day_orders_per_assigned_user"]
-st.subheader("Bonus: daytime halo effect")
-st.caption("Do users assigned to free delivery at night also place more daytime orders?")
-day_cols = st.columns(3)
-day_cols[0].metric("Control day orders / user", f"{daytime['control_mean']:.3f}")
-day_cols[1].metric("Free-delivery day orders / user", f"{daytime['free_delivery_mean']:.3f}")
-day_cols[2].metric("Difference / user", f"{daytime['difference']:+.3f}")
-st.caption(
-    f"Free delivery minus control; 95% CI [{daytime['ci95_low']:.3f}, "
-    f"{daytime['ci95_high']:.3f}], p={daytime['p_value']:.3g}. "
-    "This intention-to-treat comparison includes all assigned users."
+growth_tab, forecast_tab, ask_tab = st.tabs(
+    ["Daytime halo", "4-week night forecast", "Ask the data"]
 )
+with growth_tab:
+    st.subheader("Daytime halo: randomized offer")
+    st.caption(
+        "Free-delivery assignment versus control, measured for every assigned user "
+        "(intention-to-treat)."
+    )
+    day_orders = experiment["day_orders_per_assigned_user"]
+    day_gmv = experiment["day_gmv_per_assigned_user"]
+    day_conversion = experiment["daytime_conversion"]
+    daytime_itt = pd.DataFrame(
+        [
+            {
+                "Metric": "Day orders / assigned user",
+                "Control": f"{day_orders['control_mean']:.3f}",
+                "Free delivery": f"{day_orders['free_delivery_mean']:.3f}",
+                "Difference (95% CI)": (
+                    f"{day_orders['difference']:+.3f} "
+                    f"[{day_orders['ci95_low']:+.3f}, {day_orders['ci95_high']:+.3f}]"
+                ),
+                "p": f"{day_orders['p_value']:.3g}",
+            },
+            {
+                "Metric": "Gross daytime GMV / assigned user",
+                "Control": f"₹{day_gmv['control_mean']:,.2f}",
+                "Free delivery": f"₹{day_gmv['free_delivery_mean']:,.2f}",
+                "Difference (95% CI)": (
+                    f"₹{day_gmv['difference']:+,.2f} "
+                    f"[₹{day_gmv['ci95_low']:+,.2f}, ₹{day_gmv['ci95_high']:+,.2f}]"
+                ),
+                "p": f"{day_gmv['p_value']:.3g}",
+            },
+            {
+                "Metric": "Daytime conversion",
+                "Control": f"{day_conversion['control_mean']:.2%}",
+                "Free delivery": f"{day_conversion['free_delivery_mean']:.2%}",
+                "Difference (95% CI)": (
+                    f"{day_conversion['difference'] * 100:+.2f} pp "
+                    f"[{day_conversion['ci95_low'] * 100:+.2f}, "
+                    f"{day_conversion['ci95_high'] * 100:+.2f}] pp"
+                ),
+                "p": f"{day_conversion['p_value']:.3g}",
+            },
+        ]
+    )
+    st.dataframe(daytime_itt, width="stretch", hide_index=True)
+    st.caption(
+        "Conversion uses a two-sided Fisher exact test and conservative exact "
+        "Clopper-Pearson difference interval; continuous outcomes use user-level Welch tests."
+    )
+
+    st.subheader("Daytime behavior by night-order cohort")
+    cohort = experiment["daytime_by_night_cohort"]
+    cohort_orders = cohort["day_orders_per_user"]
+    cohort_gmv = cohort["day_gmv_per_user"]
+    cohort_conversion = cohort["daytime_conversion"]
+    cohort_table = pd.DataFrame(
+        [
+            {
+                "Cohort": "No night order",
+                "Assigned users": cohort["non_night_users"],
+                "Day orders / user": f"{cohort_orders['non_night_users_mean']:.3f}",
+                "Gross daytime GMV / user": (
+                    f"₹{cohort_gmv['non_night_users_mean']:,.2f}"
+                ),
+                "Daytime conversion": (
+                    f"{cohort_conversion['non_night_users_mean']:.2%}"
+                ),
+            },
+            {
+                "Cohort": "1+ night orders",
+                "Assigned users": cohort["night_users"],
+                "Day orders / user": f"{cohort_orders['night_users_mean']:.3f}",
+                "Gross daytime GMV / user": f"₹{cohort_gmv['night_users_mean']:,.2f}",
+                "Daytime conversion": f"{cohort_conversion['night_users_mean']:.2%}",
+            },
+        ]
+    )
+    st.dataframe(cohort_table, width="stretch", hide_index=True)
+    st.caption(
+        f"Night-user minus no-night-user difference: day orders/user "
+        f"{cohort_orders['difference']:+.3f} "
+        f"(95% CI [{cohort_orders['ci95_low']:+.3f}, "
+        f"{cohort_orders['ci95_high']:+.3f}], p={cohort_orders['p_value']:.3g}); "
+        f"gross daytime GMV/user ₹{cohort_gmv['difference']:+,.2f} "
+        f"(95% CI [₹{cohort_gmv['ci95_low']:+,.2f}, "
+        f"₹{cohort_gmv['ci95_high']:+,.2f}], p={cohort_gmv['p_value']:.3g}); "
+        f"daytime conversion {cohort_conversion['difference'] * 100:+.2f} pp "
+        f"(exact 95% CI [{cohort_conversion['ci95_low'] * 100:+.2f}, "
+        f"{cohort_conversion['ci95_high'] * 100:+.2f}] pp; "
+        f"p={cohort_conversion['p_value']:.3g}). This is observational: users are "
+        "classified by post-launch night behavior, so it does not establish causality."
+    )
+
+    with st.expander("Margin reconciliation: per order to per assigned user"):
+        reconciliation = margin_reconciliation(study).rename(
+            columns={
+                "period": "Period",
+                "orders": "Orders",
+                "assigned_users": "Assigned users",
+                "variable_margin_total": "Variable margin total (₹)",
+                "night_store_cost": "Night store cost (₹)",
+                "fully_loaded_margin_total": "Fully loaded margin total (₹)",
+                "variable_margin_per_order": "Variable / order (₹)",
+                "store_cost_per_order": "Store cost / order (₹)",
+                "fully_loaded_margin_per_order": "Fully loaded / order (₹)",
+                "variable_margin_per_assigned_user": "Variable / user (₹)",
+                "store_cost_per_assigned_user": "Store cost / user (₹)",
+                "fully_loaded_margin_per_assigned_user": "Fully loaded / user (₹)",
+            }
+        )
+        st.dataframe(reconciliation, width="stretch", hide_index=True)
+        st.caption(
+            "Per-user denominators include every assigned experiment user. Night-store overhead "
+            "is included for night and all-order totals, including zero-order store-nights."
+        )
+
+with forecast_tab:
+    st.subheader("Baseline night-demand forecast")
+    st.caption(
+        "Forecast the next 28 calendar days from the observed launch window, by city or overall."
+    )
+    forecast = night_demand_forecast(study)
+    forecast_city = st.selectbox(
+        "Forecast geography",
+        ["All cities"] + cities,
+        key="night_forecast_city",
+    )
+    forecast_daily = forecast["daily"].loc[
+        forecast["daily"]["city"].eq(forecast_city)
+    ].sort_values("date")
+    forecast_weekly = forecast["weekly"].loc[
+        forecast["weekly"]["city"].eq(forecast_city)
+    ].sort_values("forecast_week")
+    actual_night = study.orders.loc[
+        study.orders["since_launch"] & study.orders["night"]
+    ]
+    if forecast_city != "All cities":
+        actual_night = actual_night.loc[actual_night["city"].eq(forecast_city)]
+    history_dates = pd.date_range(LAUNCH_DATE, study.launch_end, freq="D")
+    actual_daily = (
+        actual_night.groupby("date")
+        .size()
+        .reindex(history_dates, fill_value=0)
+        .rename("orders")
+        .rename_axis("date")
+        .reset_index()
+    )
+    forecast_plot = go.Figure()
+    forecast_plot.add_trace(
+        go.Scatter(
+            x=actual_daily["date"],
+            y=actual_daily["orders"],
+            name="Observed",
+            mode="lines",
+            line={"color": "#4C78A8", "width": 2},
+        )
+    )
+    forecast_plot.add_trace(
+        go.Scatter(
+            x=forecast_daily["date"],
+            y=forecast_daily["prediction95_low"],
+            mode="lines",
+            line={"width": 0},
+            showlegend=False,
+            hoverinfo="skip",
+        )
+    )
+    forecast_plot.add_trace(
+        go.Scatter(
+            x=forecast_daily["date"],
+            y=forecast_daily["prediction95_high"],
+            mode="lines",
+            line={"width": 0},
+            fill="tonexty",
+            fillcolor="rgba(245, 133, 24, 0.18)",
+            name="95% prediction interval",
+            hoverinfo="skip",
+        )
+    )
+    forecast_plot.add_trace(
+        go.Scatter(
+            x=forecast_daily["date"],
+            y=forecast_daily["forecast_orders"],
+            name="Baseline forecast",
+            mode="lines+markers",
+            line={"color": "#F58518", "width": 3},
+            marker={"size": 6},
+            hovertemplate="%{x|%d %b}: %{y:.1f} night orders<extra></extra>",
+        )
+    )
+    forecast_plot.update_layout(
+        xaxis_title="IST date",
+        yaxis_title="Night orders (00:00–03:59)",
+        hovermode="x unified",
+    )
+    st.plotly_chart(forecast_plot, width="stretch")
+    forecast_table = forecast_weekly[
+        [
+            "forecast_week",
+            "period_start",
+            "period_end",
+            "forecast_orders",
+            "ci95_low",
+            "ci95_high",
+            "prediction95_low",
+            "prediction95_high",
+        ]
+    ].rename(
+        columns={
+            "forecast_week": "Forecast week",
+            "period_start": "From",
+            "period_end": "To",
+            "forecast_orders": "Forecast orders",
+            "ci95_low": "Mean CI low",
+            "ci95_high": "Mean CI high",
+            "prediction95_low": "Prediction low",
+            "prediction95_high": "Prediction high",
+        }
+    )
+    st.dataframe(
+        forecast_table.round(
+            {
+                "Forecast orders": 1,
+                "Mean CI low": 1,
+                "Mean CI high": 1,
+                "Prediction low": 1,
+                "Prediction high": 1,
+            }
+        ),
+        width="stretch",
+        hide_index=True,
+    )
+    st.caption(
+        f"Model: {forecast['model']} Bands are approximate; only eight post-launch "
+        "weeks are available, so this is a planning baseline, not a causal or long-range forecast."
+    )
+
+with ask_tab:
+    st.subheader("Ask the data")
+    st.caption(
+        "Answers use a fixed list of verified metrics; arbitrary SQL and free-form LLM "
+        "answers are disabled."
+    )
+    question = st.selectbox(
+        "Choose a question",
+        [
+            "How many delivered orders match the current filters?",
+            "What is net GMV for the current filters?",
+            "Which city has the lowest night contribution per order?",
+            "What is contribution per order for night versus day?",
+            "How many night orders per assigned user did each experiment group generate?",
+        ],
+        key="ask_data_question",
+    )
+    if question == "How many delivered orders match the current filters?":
+        st.metric("Delivered orders in current selection", f"{order_count:,}")
+        st.caption("Count of cleaned delivered orders after all four sidebar filters.")
+    elif question == "What is net GMV for the current filters?":
+        st.metric("Net GMV in current selection", f"₹{net_gmv:,.0f}")
+        st.caption("Filtered GMV less linked refunds; discounts are handled in contribution.")
+    elif question == "Which city has the lowest night contribution per order?":
+        worst_night_city = analysis["7"]["city_night_margin_rank"][0]
+        st.write(
+            f"{worst_night_city['city']}: "
+            f"₹{worst_night_city['margin_per_order']:,.2f} per night order."
+        )
+        st.caption("Full launch window; includes zero-order night-store overhead.")
+    elif question == "What is contribution per order for night versus day?":
+        st.write(
+            f"Night: ₹{analysis['6']['night_margin_per_order_inr']:,.2f}; "
+            f"day: ₹{analysis['6']['day_margin_per_order_inr']:,.2f}."
+        )
+        st.caption("Full launch window; night includes all enabled store-nights.")
+    else:
+        group_rates = analysis["12"]["night_orders_per_assigned_user"]
+        st.write(
+            f"Control: {group_rates['control_mean']:.3f}; "
+            f"free delivery: {group_rates['free_delivery_mean']:.3f} "
+            "night orders per assigned user."
+        )
+        st.caption(
+            f"Free-delivery lift: {group_rates['lift_pct']:+.1f}%; "
+            f"95% CI for difference [{group_rates['ci95_low']:.3f}, "
+            f"{group_rates['ci95_high']:.3f}]. Intention-to-treat."
+        )
 
 with st.expander("How to read the economics", expanded=True):
     st.markdown(

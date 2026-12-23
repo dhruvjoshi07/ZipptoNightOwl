@@ -6,12 +6,15 @@ losing money, and what did the free-delivery experiment change?
 ## What is in this repo
 
 - `app.py` — Streamlit dashboard with city, hour-band, launch-week and experiment-group filters,
-  order drill-down, unit economics, confidence-banded experiment trend and daytime-halo bonus.
+  order drill-down, unit economics, confidence-banded experiment trend, daytime-halo analysis,
+  per-order/per-user margin reconciliation, a city-selectable four-week night forecast and a
+  rule-based Ask the Data helper.
 - `src/analysis.py` — deterministic cleaning, unit economics, answer metrics and experiment
-  statistics.
+  statistics, exact binary-outcome tests and the weekly seasonal forecast.
 - `src/build_report.py` — regenerates the answer report and local SQL-ready processed tables.
 - `sql/answers.sql` — DuckDB queries for the 12 business questions.
-- `reports/analysis_report.md` — answer table, data-quality audit, experiment analysis and CFO memo.
+- `reports/analysis_report.md` — answer table, data-quality audit, experiment readout, daytime
+  halo, demand forecast, margin reconciliation and CFO memo.
 - `reports/cfo_memo.md` — standalone one-page decision memo.
 - `data/raw/` — public challenge source files; processed tables are regenerated locally.
 
@@ -50,6 +53,12 @@ the public dashboard is [Zippto Night Owl on Streamlit](https://zipptonightowl-f
   the launch window, including store-nights with no orders.
 - Experiment estimates are intention-to-treat. Fixed store overhead is reported in company
   economics and excluded from per-user randomized margin comparisons because it is shared.
+- Binary conversion intervals use conservative differences of exact Clopper-Pearson intervals
+  and two-sided Fisher exact tests. Night-user versus non-night-user daytime comparisons are
+  observational because cohorts are defined after launch.
+- The four-week night forecast is a planning baseline fit to the eight observed launch weeks:
+  Poisson log-linear trend with weekday effects and Pearson over-dispersion scaling. It is not a
+  long-range seasonal forecast.
 
 ## AI use
 

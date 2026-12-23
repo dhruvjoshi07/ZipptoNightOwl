@@ -367,7 +367,184 @@ def margin_by_city_band(study: Study) -> pd.DataFrame:
     return pd.DataFrame(rows).sort_values(["city", "hour_band"]).reset_index(drop=True)
 
 
-def _welch_summary(control: np.ndarray, treatment: np.ndarray) -> dict:
+def margin_reconciliation(study: Study) -> pd.DataFrame:
+    launch = study.orders.loc[study.orders["since_launch"]]
+    assigned_users = study.assignments["customer_id"].nunique()
+    night_store_cost = float(
+        study.store_nights.loc[
+            study.store_nights["date"].le(study.launch_end), "store_cost"
+        ].sum()
+    )
+    rows = []
+    for period, mask, fixed_cost in (
+        ("Day", ~launch["night"], 0.0),
+        ("Night", launch["night"], night_store_cost),
+        ("All launch orders", pd.Series(True, index=launch.index), night_store_cost),
+    ):
+        scoped = launch.loc[mask]
+        order_count = len(scoped)
+        variable_margin = float(scoped["margin_before_store"].sum())
+        fully_loaded_margin = variable_margin - fixed_cost
+        rows.append(
+            {
+                "period": period,
+                "orders": order_count,
+                "assigned_users": assigned_users,
+                "variable_margin_total": variable_margin,
+                "night_store_cost": fixed_cost,
+                "fully_loaded_margin_total": fully_loaded_margin,
+                "variable_margin_per_order": variable_margin / order_count,
+                "store_cost_per_order": fixed_cost / order_count,
+                "fully_loaded_margin_per_order": fully_loaded_margin / order_count,
+                "variable_margin_per_assigned_user": variable_margin / assigned_users,
+                "store_cost_per_assigned_user": fixed_cost / assigned_users,
+                "fully_loaded_margin_per_assigned_user": (
+                    fully_loaded_margin / assigned_users
+                ),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _poisson_design(dates: pd.DatetimeIndex, origin: pd.Timestamp) -> np.ndarray:
+    weekdays = dates.day_of_week.to_numpy()
+    weekday_terms = np.column_stack(
+        [(weekdays == weekday).astype(float) for weekday in range(1, 7)]
+    )
+    trend_weeks = (dates - origin).days.to_numpy(dtype=float) / 7
+    return np.column_stack([np.ones(len(dates)), weekday_terms, trend_weeks])
+
+
+def _forecast_poisson_series(
+    history: pd.Series, future_dates: pd.DatetimeIndex, city: str
+) -> tuple[list[dict], list[dict]]:
+    dates = pd.DatetimeIndex(history.index)
+    observed = history.to_numpy(dtype=float)
+    design = _poisson_design(dates, dates[0])
+    beta = np.zeros(design.shape[1], dtype=float)
+    beta[0] = np.log(max(float(observed.mean()), 1e-6))
+
+    for _ in range(100):
+        linear = np.clip(design @ beta, -20, 20)
+        mean = np.exp(linear)
+        working = linear + (observed - mean) / np.maximum(mean, 1e-9)
+        information = design.T @ (mean[:, None] * design)
+        updated = np.linalg.solve(information, design.T @ (mean * working))
+        if np.max(np.abs(updated - beta)) < 1e-9:
+            beta = updated
+            break
+        beta = updated
+
+    fitted = np.exp(np.clip(design @ beta, -20, 20))
+    degrees_freedom = max(len(observed) - design.shape[1], 1)
+    dispersion = max(
+        1.0,
+        float(np.sum((observed - fitted) ** 2 / np.maximum(fitted, 1e-9)))
+        / degrees_freedom,
+    )
+    covariance = np.linalg.inv(design.T @ (fitted[:, None] * design)) * dispersion
+    future_design = _poisson_design(future_dates, dates[0])
+    future_linear = np.clip(future_design @ beta, -20, 20)
+    future_mean = np.exp(future_linear)
+    mean_variance = np.maximum(
+        np.einsum("ij,jk,ik->i", future_design, covariance, future_design), 0.0
+    )
+    mean_se = np.sqrt(mean_variance)
+    predictive_se = np.sqrt(
+        mean_variance + dispersion / np.maximum(future_mean, 1e-9)
+    )
+    z_value = float(stats.norm.ppf(0.975))
+    daily = []
+    for index, date in enumerate(future_dates):
+        daily.append(
+            {
+                "city": city,
+                "date": date,
+                "forecast_orders": float(future_mean[index]),
+                "ci95_low": float(
+                    np.exp(future_linear[index] - z_value * mean_se[index])
+                ),
+                "ci95_high": float(
+                    np.exp(future_linear[index] + z_value * mean_se[index])
+                ),
+                "prediction95_low": float(
+                    np.exp(future_linear[index] - z_value * predictive_se[index])
+                ),
+                "prediction95_high": float(
+                    np.exp(future_linear[index] + z_value * predictive_se[index])
+                ),
+            }
+        )
+
+    weekly = []
+    week_numbers = ((future_dates - future_dates[0]).days // 7) + 1
+    for week in sorted(set(week_numbers)):
+        selected = week_numbers == week
+        total_mean = float(future_mean[selected].sum())
+        gradient = future_design[selected].T @ future_mean[selected]
+        parameter_variance = max(float(gradient @ covariance @ gradient), 0.0)
+        predictive_variance = parameter_variance + dispersion * total_mean
+        mean_interval = z_value * np.sqrt(parameter_variance)
+        prediction_interval = z_value * np.sqrt(predictive_variance)
+        dates_in_week = future_dates[selected]
+        weekly.append(
+            {
+                "city": city,
+                "forecast_week": int(week),
+                "period_start": dates_in_week.min(),
+                "period_end": dates_in_week.max(),
+                "forecast_orders": total_mean,
+                "ci95_low": max(0.0, total_mean - mean_interval),
+                "ci95_high": total_mean + mean_interval,
+                "prediction95_low": max(0.0, total_mean - prediction_interval),
+                "prediction95_high": total_mean + prediction_interval,
+                "dispersion": dispersion,
+            }
+        )
+    return daily, weekly
+
+
+def night_demand_forecast(study: Study, horizon_days: int = 28) -> dict:
+    if horizon_days < 1:
+        raise ValueError("Forecast horizon must be at least one day")
+    history_dates = pd.date_range(LAUNCH_DATE, study.launch_end, freq="D")
+    future_dates = pd.date_range(
+        study.launch_end + pd.Timedelta(days=1), periods=horizon_days, freq="D"
+    )
+    night_orders = study.orders.loc[study.orders["since_launch"] & study.orders["night"]]
+    scopes = [("All cities", night_orders)]
+    scopes.extend(
+        (city, city_orders)
+        for city, city_orders in night_orders.groupby("city")
+    )
+    daily_rows = []
+    weekly_rows = []
+    for city, scoped in scopes:
+        history = (
+            scoped.groupby("date")
+            .size()
+            .reindex(history_dates, fill_value=0)
+            .astype(float)
+        )
+        daily, weekly = _forecast_poisson_series(history, future_dates, city)
+        daily_rows.extend(daily)
+        weekly_rows.extend(weekly)
+    return {
+        "daily": pd.DataFrame(daily_rows),
+        "weekly": pd.DataFrame(weekly_rows),
+        "model": (
+            "Poisson log-linear baseline with weekday effects and a linear weekly trend; "
+            "Pearson over-dispersion scaling; 95% mean and predictive intervals."
+        ),
+    }
+
+
+def _welch_summary(
+    control: np.ndarray,
+    treatment: np.ndarray,
+    control_label: str = "control",
+    treatment_label: str = "free_delivery",
+) -> dict:
     control = np.asarray(control, dtype=float)
     treatment = np.asarray(treatment, dtype=float)
     difference = treatment.mean() - control.mean()
@@ -380,8 +557,8 @@ def _welch_summary(control: np.ndarray, treatment: np.ndarray) -> dict:
     critical = stats.t.ppf(0.975, df)
     p_value = stats.ttest_ind(treatment, control, equal_var=False).pvalue
     return {
-        "control_mean": float(control.mean()),
-        "free_delivery_mean": float(treatment.mean()),
+        f"{control_label}_mean": float(control.mean()),
+        f"{treatment_label}_mean": float(treatment.mean()),
         "difference": float(difference),
         "ci95_low": float(difference - critical * se),
         "ci95_high": float(difference + critical * se),
@@ -431,28 +608,56 @@ def _ratio_difference_ci(
     }
 
 
-def _proportion_summary(control: np.ndarray, treatment: np.ndarray) -> dict:
+def _clopper_pearson_interval(successes: int, observations: int) -> tuple[float, float]:
+    alpha = 0.05
+    lower = (
+        0.0
+        if successes == 0
+        else float(stats.beta.ppf(alpha / 2, successes, observations - successes + 1))
+    )
+    upper = (
+        1.0
+        if successes == observations
+        else float(
+            stats.beta.ppf(
+                1 - alpha / 2, successes + 1, observations - successes
+            )
+        )
+    )
+    return lower, upper
+
+
+def _proportion_summary(
+    control: np.ndarray,
+    treatment: np.ndarray,
+    control_label: str = "control",
+    treatment_label: str = "free_delivery",
+) -> dict:
     control = np.asarray(control, dtype=float)
     treatment = np.asarray(treatment, dtype=float)
     control_rate = control.mean()
     treatment_rate = treatment.mean()
     difference = treatment_rate - control_rate
-    se = np.sqrt(
-        control_rate * (1 - control_rate) / len(control)
-        + treatment_rate * (1 - treatment_rate) / len(treatment)
-    )
-    pooled = (control.sum() + treatment.sum()) / (len(control) + len(treatment))
-    test_se = np.sqrt(
-        pooled * (1 - pooled) * (1 / len(control) + 1 / len(treatment))
-    )
-    z_score = difference / test_se if test_se else 0.0
+    control_successes = int(control.sum())
+    treatment_successes = int(treatment.sum())
+    control_interval = _clopper_pearson_interval(control_successes, len(control))
+    treatment_interval = _clopper_pearson_interval(treatment_successes, len(treatment))
+    p_value = stats.fisher_exact(
+        [
+            [control_successes, len(control) - control_successes],
+            [treatment_successes, len(treatment) - treatment_successes],
+        ],
+        alternative="two-sided",
+    ).pvalue
     return {
-        "control_mean": float(control_rate),
-        "free_delivery_mean": float(treatment_rate),
+        f"{control_label}_mean": float(control_rate),
+        f"{treatment_label}_mean": float(treatment_rate),
         "difference": float(difference),
-        "ci95_low": float(difference - 1.96 * se),
-        "ci95_high": float(difference + 1.96 * se),
-        "p_value": float(2 * stats.norm.sf(abs(z_score))),
+        "ci95_low": float(treatment_interval[0] - control_interval[1]),
+        "ci95_high": float(treatment_interval[1] - control_interval[0]),
+        "p_value": float(p_value),
+        "ci_method": "Conservative difference of exact Clopper-Pearson intervals",
+        "p_value_method": "Two-sided Fisher exact test",
     }
 
 
@@ -467,6 +672,12 @@ def experiment_readout(study: Study) -> dict:
         gmv=("gmv", "sum"),
         margin=("margin_before_store", "sum"),
     )
+    day_by_user = (
+        orders.loc[~orders["night"]]
+        .groupby("customer_id")
+        .agg(day_orders=("order_id", "size"), day_gmv=("gmv", "sum"))
+    )
+    by_user = by_user.join(day_by_user, how="left")
     night_margin = (
         orders.loc[orders["night"]]
         .groupby("customer_id")["margin_before_store"]
@@ -475,7 +686,15 @@ def experiment_readout(study: Study) -> dict:
     )
     by_user = by_user.join(night_margin, how="left")
     user = assigned.merge(by_user, on="customer_id", how="left")
-    for col in ("order_count", "night_orders", "gmv", "margin", "night_margin"):
+    for col in (
+        "order_count",
+        "night_orders",
+        "gmv",
+        "margin",
+        "night_margin",
+        "day_orders",
+        "day_gmv",
+    ):
         user[col] = user[col].fillna(0)
     user["converted"] = user["order_count"].gt(0).astype(int)
     control = user["experiment_group"].eq("control")
@@ -493,10 +712,40 @@ def experiment_readout(study: Study) -> dict:
     outputs["orders_per_assigned_user"] = _welch_summary(
         user.loc[control, "order_count"], user.loc[treatment, "order_count"]
     )
-    user["day_orders"] = user["order_count"] - user["night_orders"]
     outputs["day_orders_per_assigned_user"] = _welch_summary(
         user.loc[control, "day_orders"], user.loc[treatment, "day_orders"]
     )
+    outputs["day_gmv_per_assigned_user"] = _welch_summary(
+        user.loc[control, "day_gmv"], user.loc[treatment, "day_gmv"]
+    )
+    outputs["daytime_conversion"] = _proportion_summary(
+        user.loc[control, "day_orders"].gt(0),
+        user.loc[treatment, "day_orders"].gt(0),
+    )
+    has_night_order = user["night_orders"].gt(0)
+    observational = {
+        "night_users": int(has_night_order.sum()),
+        "non_night_users": int((~has_night_order).sum()),
+        "day_orders_per_user": _welch_summary(
+            user.loc[~has_night_order, "day_orders"].to_numpy(),
+            user.loc[has_night_order, "day_orders"].to_numpy(),
+            control_label="non_night_users",
+            treatment_label="night_users",
+        ),
+        "day_gmv_per_user": _welch_summary(
+            user.loc[~has_night_order, "day_gmv"].to_numpy(),
+            user.loc[has_night_order, "day_gmv"].to_numpy(),
+            control_label="non_night_users",
+            treatment_label="night_users",
+        ),
+        "daytime_conversion": _proportion_summary(
+            user.loc[~has_night_order, "day_orders"].gt(0).to_numpy(),
+            user.loc[has_night_order, "day_orders"].gt(0).to_numpy(),
+            control_label="non_night_users",
+            treatment_label="night_users",
+        ),
+    }
+    outputs["daytime_by_night_cohort"] = observational
     night_order_readout = _welch_summary(
         user.loc[control, "night_orders"], user.loc[treatment, "night_orders"]
     )
@@ -531,6 +780,11 @@ def experiment_readout(study: Study) -> dict:
 def _randomization_checks(study: Study, assigned: pd.DataFrame) -> dict:
     contingency = pd.crosstab(assigned["city"], assigned["experiment_group"])
     chi2, city_p, _, _ = stats.chi2_contingency(contingency)
+    group_counts = assigned["experiment_group"].value_counts()
+    control_count = int(group_counts.get("control", 0))
+    free_count = int(group_counts.get("free_delivery", 0))
+    total_assigned = control_count + free_count
+    srm_test = stats.binomtest(control_count, total_assigned, p=0.5)
     prelaunch = study.orders.loc[study.orders["created_at"].lt(LAUNCH_DATE)]
     baseline = prelaunch.groupby("customer_id").agg(
         prelaunch_orders=("order_id", "size"), prelaunch_gmv=("gmv", "sum")
@@ -541,6 +795,14 @@ def _randomization_checks(study: Study, assigned: pd.DataFrame) -> dict:
     ctrl = check["experiment_group"].eq("control")
     free = check["experiment_group"].eq("free_delivery")
     return {
+        "sample_ratio_mismatch": {
+            "control": control_count,
+            "free_delivery": free_count,
+            "observed_control_share": control_count / total_assigned,
+            "expected_control_share": 0.5,
+            "p_value": float(srm_test.pvalue),
+            "p_value_method": "Two-sided exact binomial test against 50:50 assignment",
+        },
         "city_balance": {
             "chi_square": float(chi2),
             "p_value": float(city_p),
