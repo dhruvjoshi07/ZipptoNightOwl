@@ -1,26 +1,74 @@
-# Zippto Night Owl
+<div align="center">
+  <h1>🌙 Zippto Night Owl</h1>
+  <p><strong>Are 00:00–04:00 grocery orders building a habit—or burning cash?</strong></p>
+  <p>
+    <a href="https://zipptonightowl-fxcjtrgdyr6uvtqp3w25uk.streamlit.app/"><strong>Open the live dashboard →</strong></a>
+    ·
+    <a href="reports/analysis_report.md">Read the analysis</a>
+    ·
+    <a href="reports/cfo_memo.md">CFO memo</a>
+  </p>
+</div>
 
-Analysis of Zippto's midnight-to-4 AM grocery delivery launch: are night orders making or
-losing money, and what did the free-delivery experiment change?
+[![CI](https://github.com/dhruvjoshi07/ZipptoNightOwl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/dhruvjoshi07/ZipptoNightOwl/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![DuckDB SQL](https://img.shields.io/badge/SQL-DuckDB-FFF000?logo=duckdb&logoColor=black)
+![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-FF4B4B?logo=streamlit&logoColor=white)
+![Public demo](https://img.shields.io/badge/Demo-public-2EA44F)
 
-## What is in this repo
+> **Verdict:** Don't keep blanket free delivery overnight. Fully loaded night contribution is
+> **−₹24.36/order** versus **+₹94.88 by day**. Free delivery lifted night frequency **14.85%**,
+> but conversion did not measurably move; observed daytime halo is also inconclusive.
 
-- `app.py` — Streamlit dashboard with city, hour-band, launch-week and experiment-group filters,
-  order drill-down, unit economics, confidence-banded experiment trend, daytime-halo analysis,
-  per-order/per-user margin reconciliation, a city-selectable four-week night forecast and a
-  rule-based Ask the Data helper.
-- `src/analysis.py` — deterministic cleaning, unit economics, answer metrics and experiment
-  statistics, exact binary-outcome tests and the weekly seasonal forecast.
-- `src/build_report.py` — regenerates the answer report and local SQL-ready processed tables.
-- `sql/answers.sql` — DuckDB queries for the 12 business questions.
-- `reports/analysis_report.md` — answer table, data-quality audit, experiment readout, daytime
-  halo, demand forecast, margin reconciliation and CFO memo.
-- `reports/cfo_memo.md` — standalone one-page decision memo.
-- `data/raw/` — public challenge source files; processed tables are regenerated locally.
+| Night contribution / order | Day contribution / order | Night-order lift | SRM check |
+|:---:|:---:|:---:|:---:|
+| **−₹24.36** | **+₹94.88** | **+14.85%** | **p = .341** |
 
-## Run locally
+## Jump to
 
-Use Python 3.11 or newer:
+[CFO memo](reports/cfo_memo.md) ·
+[12 answers + SQL](SUBMISSION_MAP.md#m3-12-business-questions) ·
+[Data quality audit](SUBMISSION_MAP.md#m1-data-quality-audit) ·
+[Experiment readout](SUBMISSION_MAP.md#m4-experiment-readout) ·
+[Bonus tabs](SUBMISSION_MAP.md#bonus) ·
+[Walkthrough notes](#walkthrough-notes)
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Raw orders, customers, stores<br/>mixed timestamps, duplicates, refunds] --> B[Cleaning & validation<br/>dedupe · UTC→IST · city aliases · tests]
+    B --> C[Clean delivered orders<br/>linked refunds + costs]
+    C --> D[DuckDB SQL<br/>12 business answers]
+    C --> E[Analysis engine<br/>unit economics · experiment · forecast]
+    D --> F[Report + CFO memo]
+    E --> G[Streamlit Cloud dashboard<br/>filters · drill-down · bonus tabs]
+```
+
+## Reviewer map
+
+| Start here | What you'll find |
+|---|---|
+| [Submission map](SUBMISSION_MAP.md) | M1–M7, all 12 questions, bonuses, and where each is implemented |
+| [Analysis report](reports/analysis_report.md) | Answer table with query references, quality counts, economics, experiment, halo, forecast |
+| [CFO memo](reports/cfo_memo.md) | One-page decision, evidence, and risks |
+| [`sql/answers.sql`](sql/answers.sql) | DuckDB queries for the business questions and bonus checks |
+| [`app.py`](app.py) | Dashboard filters, charts, drill-down, forecast, and safe Ask the Data templates |
+| [CI workflow](.github/workflows/ci.yml) | Python tests and Streamlit AppTest smoke check |
+
+## Live dashboard
+
+The public [Zippto Night Owl dashboard](https://zipptonightowl-fxcjtrgdyr6uvtqp3w25uk.streamlit.app/)
+includes:
+
+- City, hour-band, launch-week, and experiment-group filters with order-level drill-down.
+- Contribution margin by city/hour band, with night-store overhead included.
+- Intention-to-treat experiment readout, confidence intervals, and weekly novelty trend.
+- **Daytime halo**, **4-week night-demand forecast**, and fixed-template **Ask the data** tabs.
+
+## Reproduce locally
+
+Use Python 3.11 or newer from the repository root:
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -29,39 +77,40 @@ python -m unittest discover -s tests -v
 python -m streamlit run app.py
 ```
 
-`python -m src.build_report` writes the report plus `data/processed/` CSV and JSON files. Those
-generated files are ignored by Git; the SQL queries use them and can be run with DuckDB from the
-repository root. The source CSVs remain unchanged.
+To execute the DuckDB answer script after building the processed tables:
 
-## Deploy the dashboard
+```powershell
+python -c "from pathlib import Path; import duckdb; duckdb.connect().execute(Path('sql/answers.sql').read_text(encoding='utf-8'))"
+```
 
-Connect this public GitHub repository to Streamlit Community Cloud, choose branch `main`, set
-`app.py` as the entry point, and deploy. The live dashboard URL is separate from the source repo;
-the public dashboard is [Zippto Night Owl on Streamlit](https://zipptonightowl-fxcjtrgdyr6uvtqp3w25uk.streamlit.app/).
+`python -m src.build_report` regenerates the report and `data/processed/` tables. Processed data,
+Python caches, virtual environments, and Streamlit secrets are excluded by `.gitignore`. Raw
+challenge data is kept as supplied; no zip archives or credentials are required.
 
-## Definitions and assumptions
+## Walkthrough notes
 
-- Explicit `Z` timestamps are UTC and are converted to `Asia/Kolkata`; naive timestamps are
-  already IST. City aliases are normalized to Bengaluru, Mumbai, Gurugram and Hyderabad.
-- Repeated order IDs are de-duplicated by keeping the first row. Test rows and non-delivered
-  statuses are excluded from delivered-order metrics.
-- Negative refund rows end in `-R`; they are linked to the base order ID and reduce net GMV.
-- Night means 00:00–03:59 IST. Launch starts 28 September 2026.
-- Net revenue is 22% of (GMV − discount − refund) plus delivery fee; variable contribution also
-  subtracts the rider cost for that hour and ₹7 packaging per delivered order.
-- Night contribution includes ₹2,300 for every night-enabled store on every calendar night in
-  the launch window, including store-nights with no orders.
-- Experiment estimates are intention-to-treat. Fixed store overhead is reported in company
-  economics and excluded from per-user randomized margin comparisons because it is shared.
-- Binary conversion intervals use conservative differences of exact Clopper-Pearson intervals
-  and two-sided Fisher exact tests. Night-user versus non-night-user daytime comparisons are
-  observational because cohorts are defined after launch.
-- The four-week night forecast is a planning baseline fit to the eight observed launch weeks:
-  Poisson log-linear trend with weekday effects and Pearson over-dispersion scaling. It is not a
-  long-range seasonal forecast.
+**Cleaning decision:** Explicit UTC timestamps are converted before the night/launch window is
+assigned. For example, `2026-09-27T18:30Z` is `2026-09-28 00:00 IST`, so treating it as naive
+would put it on the wrong date and in the wrong hour band. Naive source timestamps remain IST.
+
+**Margin build-up:** Net revenue is `22% × (GMV − discount − linked refund) + delivery fee`.
+Subtract the rider cost for the IST hour and ₹7 packaging per delivered order. Then subtract
+₹2,300 for every night-enabled store on every calendar night: **896 store-nights = ₹2,060,800**,
+including store-nights with no orders.
+
+**Experiment caveat:** The 50:50 SRM check is not significant (exact p=.341). Conversion is
+already about 89.5% and moves only +0.04 percentage points (exact 95% CI −0.79 to +0.88, p=.899),
+while orders per assigned user rise by 0.129. The frequency result could still be affected by
+non-compliance, exposure/measurement issues, or novelty; week-level tests are exploratory and
+not corrected for multiple comparisons.
 
 ## AI use
 
-AI assisted with analysis and dashboard scaffolding. The report records the checks performed,
-the cost-allocation interpretation that was rejected, and the limitations of the experiment
-readout.
+AI helped scaffold the analysis and dashboard. Its proposed shortcut of charging only
+order-active store-nights was rejected after checking the cost sheet against the full
+enabled-store × calendar-night grid. The report records the verification and final counts.
+
+## License
+
+No project license is included. The public challenge dataset and this analysis should not be
+treated as separately licensed by this repository.

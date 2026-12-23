@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt pytest
+
+      - name: Run analysis tests
+        run: pytest -q
+
+      - name: Smoke-test dashboard and combined filters
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+
+          app = AppTest.from_file("app.py")
+          app.run(timeout=120)
+          assert not app.exception, [error.message for error in app.exception]
+          assert [tab.label for tab in app.tabs] == [
+              "Daytime halo",
+              "4-week night forecast",
+              "Ask the data",
+          ]
+          assert app.select_slider[0].value == (1, 8)
+          full_order_count = int(app.metric[0].value.replace(",", ""))
+
+          app.multiselect[0].set_value(["Bengaluru"])
+          app.multiselect[1].set_value(["Night (00-03)"])
+          app.select_slider[0].set_value((2, 6))
+          app.multiselect[2].set_value(["free_delivery"])
+          app.run(timeout=120)
+          assert not app.exception, [error.message for error in app.exception]
+          filtered_order_count = int(app.metric[0].value.replace(",", ""))
+          assert 0 < filtered_order_count < full_order_count
+          PY
